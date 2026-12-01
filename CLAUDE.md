@@ -69,6 +69,12 @@ elsewhere and fails on `import sqlalchemy`.
 `ingest/db.py` owns every table. `init_db()` runs `create_all` plus idempotent
 `ALTER TABLE` statements for columns added after first ship: add new columns to
 `_ADDED_COLUMNS` there, because `create_all` never alters an existing table.
+On Postgres, `init_db()` also enables row-level security on every table with
+**no policies**, and revokes all grants from Supabase's `anon` and
+`authenticated` roles (skipped where those roles do not exist, as on CI). This
+closes Supabase's auto-generated REST API, which nothing uses: the app connects
+directly as the table owner, which RLS does not restrict. Never add policies
+for `anon`/`authenticated`.
 The ingest calls `init_db()`; the API does not, so a fresh database has no
 tables until the ingest has run (demo mode builds its own in memory).
 

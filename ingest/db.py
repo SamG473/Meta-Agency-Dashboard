@@ -166,6 +166,31 @@ def get_engine() -> Engine:
     return create_engine(database_url)
 
 
+def _lock_down_rest_api(conn) -> None:
+    """Close Supabase's auto-generated REST API over every table.
+
+    Supabase serves each table in `public` to the `anon` and `authenticated`
+    roles, so anyone holding the (public) anon key could read, edit or delete
+    it. Nothing legitimate uses that API: the frontend talks only to FastAPI,
+    which connects directly as the table owner and is not subject to RLS. So
+    every table gets RLS with no policies (deny all), and those roles lose
+    their grants as a second layer. Do not add policies for them.
+
+    The roles exist only on Supabase; CI's plain Postgres has neither, so the
+    revoke is skipped there rather than erroring.
+    """
+    roles = sorted(
+        name
+        for (name,) in conn.execute(
+            text("SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated')")
+        )
+    )
+    for table in metadata.tables:
+        conn.execute(text(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"))
+        if roles:
+            conn.execute(text(f"REVOKE ALL ON {table} FROM {', '.join(roles)}"))
+
+
 def init_db(engine: Engine) -> None:
     metadata.create_all(engine)
 
@@ -194,6 +219,9 @@ def init_db(engine: Engine) -> None:
                     "WHERE target_value IS NULL AND target_cpr IS NOT NULL"
                 )
             )
+
+        if engine.dialect.name == "postgresql":
+            _lock_down_rest_api(conn)
 
 
 def upsert_daily_insight(
